@@ -78,9 +78,9 @@ npm run preview
 ```sh
 docker compose up --build
 ```
-- Expects `/etc/shortit/shortit.env`, `/etc/shortit/google_cloud.env`, and `/etc/shortit/turnstile.env` on the host.
+- Optionally reads a local `.env` file in the repository root (see `.env.example`) for overrides such as `SAFE_BROWSING_API_KEY` or `GOOGLE_CLIENT_ID`.
 - Exposes frontend at `http://127.0.0.1:15173` and API at `http://127.0.0.1:18000` (override interface via `SHORTIT_BIND_ADDRESS`).
-- Compose sets `TURNSTILE_TEST_MODE="true"`, test Turnstile keys, `REFRESH_COOKIE_SECURE=false`, and a dev `JWT_SECRET_KEY` — never reuse those in production.
+- Compose sets `TURNSTILE_TEST_MODE="true"`, test Turnstile keys, `REFRESH_COOKIE_SECURE=false`, and dev `JWT_SECRET_KEY` / `PASSWORD_SECRET` fallbacks — never reuse those in production.
 
 ---
 
@@ -171,7 +171,7 @@ See `.env.example` at the repository root for a ready-to-copy template. Variable
 | `APP_HOSTNAME` | API (`links.py`) | Unset; Compose `localhost`; systemd `winslinn.dpdns.org` | Blocks shortening URLs pointing to this host or its subdomains |
 | `DATABASE_URL` | API (`database.py`) | `sqlite:///shortit.db`; Compose `sqlite:////data/shortit.db` | SQLAlchemy database connection URI |
 | `JWT_SECRET_KEY` | API (`users.py`, `dependencies.py`) | Empty (Compose fallback dev secret) | HS256 signing key (`>= 32` UTF-8 bytes required) |
-| `PASSWORD_SECRET` | API (`users.py`) | Empty | HMAC key before bcrypt (`>= 32` bytes required for password auth) |
+| `PASSWORD_SECRET` | API (`users.py`) | Empty (Compose fallback dev secret) | HMAC key before bcrypt (`>= 32` bytes required for password auth) |
 | `REFRESH_COOKIE_SECURE` | API (`users.py`) | `true`; Compose fallback `false` | Sets `Secure` flag on `shortit_refresh` cookie (`1`/`true`/`yes`) |
 | `GOOGLE_CLIENT_ID` | API (`users.py`) | Empty | Enables Google Sign-In and `/users/google/config` |
 | `REDIS_URL` | API (`limiter.py`) | `redis://localhost:6379/0`; Compose `redis://redis:6379/0` | SlowAPI rate-limit Redis storage |
