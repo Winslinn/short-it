@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import AuthPage from './AuthPage.jsx'
+import Link from './Link.jsx'
 import { authenticatedFetch, clearAccessToken, refreshSession } from './auth.js'
+import { subscribeNavigation } from './navigation.js'
 
 const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY || '0x4AAAAAAFww43GtJVl5TVWE'
 let turnstileScriptPromise
@@ -11,14 +13,21 @@ function loadTurnstile() {
   if (!turnstileScriptPromise) {
     turnstileScriptPromise = new Promise((resolve, reject) => {
       const existingScript = document.querySelector(
-        'script[src="https://challenges.cloudflare.com/turnstile/v0/api.js"]',
+        'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]',
       )
       const script = existingScript || document.createElement('script')
       script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
       script.async = true
       script.defer = true
       script.addEventListener('load', () => resolve(window.turnstile), { once: true })
-      script.addEventListener('error', reject, { once: true })
+      script.addEventListener(
+        'error',
+        (error) => {
+          turnstileScriptPromise = null
+          reject(error)
+        },
+        { once: true },
+      )
       if (!existingScript) document.head.appendChild(script)
     })
   }
@@ -224,7 +233,7 @@ function ShortenerPage() {
   return (
     <main className="site-shell">
       <header className="site-header" aria-label="Short it">
-        <a className="site-brand" href="/" aria-label="Short it home">
+        <Link className="site-brand" to="/" aria-label="Short it home">
           <picture>
             <source
               media="(prefers-color-scheme: dark)"
@@ -232,7 +241,7 @@ function ShortenerPage() {
             />
             <img src="/brand/short-it-horizontal.svg" alt="Short it" />
           </picture>
-        </a>
+        </Link>
         <nav className="site-actions" aria-label="Account">
           {!accountChecked ? (
             <span aria-hidden="true" />
@@ -281,12 +290,12 @@ function ShortenerPage() {
             </details>
           ) : (
             <>
-              <a href="/login">
+              <Link to="/login">
                 Log In
-              </a>
-              <a className="button button--primary button--small" href="/signup">
+              </Link>
+              <Link className="button button--primary button--small" to="/signup">
                 Sign Up
-              </a>
+              </Link>
             </>
           )}
         </nav>
@@ -353,22 +362,12 @@ function ShortenerPage() {
 function App() {
   const [pathname, setPathname] = useState(window.location.pathname)
 
-  useEffect(() => {
-    const updatePathname = () => setPathname(window.location.pathname)
-    window.addEventListener('popstate', updatePathname)
-    return () => window.removeEventListener('popstate', updatePathname)
-  }, [])
-
-  const navigate = useCallback((path) => {
-    window.history.pushState({}, '', path)
-    setPathname(path)
-  }, [])
+  useEffect(() => subscribeNavigation(setPathname), [])
 
   if (pathname === '/signup' || pathname === '/login' || pathname === '/auth') {
     return (
       <AuthPage
         mode={pathname === '/login' ? 'login' : 'register'}
-        navigate={navigate}
       />
     )
   }

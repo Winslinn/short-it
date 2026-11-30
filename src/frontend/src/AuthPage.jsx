@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from './Link.jsx'
 import { clearAccessToken, refreshSession, setAccessToken } from './auth.js'
+import { navigate } from './navigation.js'
 
 let googleScriptPromise
 let googleConfigPromise
@@ -149,7 +151,7 @@ function getErrorMessage(detail) {
   return 'Something went wrong. Please try again.'
 }
 
-function AuthPage({ mode, navigate }) {
+function AuthPage({ mode }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [session, setSession] = useState(null)
@@ -275,7 +277,7 @@ function AuthPage({ mode, navigate }) {
   return (
     <main className="site-shell">
       <header className="site-header" aria-label="Short it">
-        <a className="site-brand" href="/" aria-label="Short it home">
+        <Link className="site-brand" to="/" aria-label="Short it home">
           <picture>
             <source
               media="(prefers-color-scheme: dark)"
@@ -283,7 +285,7 @@ function AuthPage({ mode, navigate }) {
             />
             <img src="/brand/short-it-horizontal.svg" alt="Short it" />
           </picture>
-        </a>
+        </Link>
       </header>
 
       <section
