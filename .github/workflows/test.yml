@@ -6,21 +6,14 @@ on:
       - main
 
 jobs:
-  test:
+  test-backend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
       - name: Build and start
-        run: docker compose up -d --build --wait
+        run: docker compose up -d --build --wait api
 
-      - name: Test frontend
-        working-directory: src/frontend
-        run: |
-          npm ci
-          npm run lint
-          npm run build
-        
       - name: Run tests
         run: docker compose exec -T api pytest
 
@@ -31,3 +24,20 @@ jobs:
       - name: Stop
         if: always()
         run: docker compose down -v
+
+  test-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Test frontend
+        working-directory: src/frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
