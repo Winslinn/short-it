@@ -1,149 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import Link from './Link.jsx'
-import { clearAccessToken, refreshSession, setAccessToken } from './auth.js'
-import { navigate } from './navigation.js'
-
-let googleScriptPromise
-let googleConfigPromise
-
-function loadGoogleIdentity() {
-  if (window.google?.accounts?.id) return Promise.resolve(window.google)
-  if (!googleScriptPromise) {
-    googleScriptPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script')
-      script.src = 'https://accounts.google.com/gsi/client'
-      script.async = true
-      script.defer = true
-      const fail = (error) => {
-        googleScriptPromise = null
-        reject(error)
-      }
-      const timeout = window.setTimeout(
-        () => fail(new Error('Google sign-in script timed out.')),
-        10000,
-      )
-      script.addEventListener(
-        'load',
-        () => {
-          window.clearTimeout(timeout)
-          if (window.google?.accounts?.id) resolve(window.google)
-          else fail(new Error('Google sign-in script initialized incorrectly.'))
-        },
-        { once: true },
-      )
-      script.addEventListener(
-        'error',
-        () => {
-          window.clearTimeout(timeout)
-          fail(new Error('Google sign-in script failed to load.'))
-        },
-        { once: true },
-      )
-      document.head.appendChild(script)
-    })
-  }
-  return googleScriptPromise
-}
-
-function loadGoogleClientId() {
-  if (!googleConfigPromise) {
-    googleConfigPromise = fetch('/users/google/config', {
-      signal: AbortSignal.timeout(10000),
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Google sign-in settings could not be loaded.')
-        const { client_id: clientId } = await response.json()
-        return typeof clientId === 'string' ? clientId : ''
-      })
-      .catch((error) => {
-        googleConfigPromise = null
-        throw error
-      })
-  }
-  return googleConfigPromise
-}
-
-function GoogleSignIn({ mode, onCredential, onReady, disabled }) {
-  const container = useRef(null)
-  const [buttonState, setButtonState] = useState({ mode, status: 'loading' })
-  const [unavailableMessage, setUnavailableMessage] = useState('')
-  const status = buttonState.mode === mode ? buttonState.status : 'loading'
-
-  useEffect(() => {
-    let active = true
-    const buttonContainer = container.current
-
-    async function setupGoogleButton() {
-      try {
-        const clientId = await loadGoogleClientId()
-        if (!active) return
-        if (!clientId) {
-          setUnavailableMessage('Google sign-in is not configured on the server yet.')
-          setButtonState({ mode, status: 'unavailable' })
-          onReady()
-          return
-        }
-
-        const google = await loadGoogleIdentity()
-        if (!active) return
-        if (!buttonContainer) throw new Error('Google sign-in button container is unavailable.')
-
-        google.accounts.id.initialize({
-          client_id: clientId,
-          callback: (response) => {
-            const credential = response?.credential
-            if (typeof credential === 'string' && credential) onCredential(credential)
-          },
-          auto_select: false,
-          use_fedcm_for_prompt: true,
-        })
-        buttonContainer.replaceChildren()
-        google.accounts.id.renderButton(buttonContainer, {
-          theme: 'outline',
-          size: 'large',
-          shape: 'rectangular',
-          text: mode === 'register' ? 'signup_with' : 'signin_with',
-          logo_alignment: 'left',
-          width: Math.floor(
-            Math.min(
-              420,
-              buttonContainer.parentElement?.clientWidth || buttonContainer.clientWidth || 420,
-            ),
-          ),
-        })
-        setButtonState({ mode, status: 'ready' })
-        onReady()
-      } catch {
-        if (active) {
-          setUnavailableMessage(
-            'Google sign-in could not load. Check your connection and try again.',
-          )
-          setButtonState({ mode, status: 'unavailable' })
-          onReady()
-        }
-      }
-    }
-
-    setupGoogleButton()
-    return () => {
-      active = false
-      buttonContainer?.replaceChildren()
-    }
-  }, [mode, onCredential, onReady])
-
-  return (
-    <div className="auth-google-slot" aria-busy={status === 'loading'}>
-      <div
-        className={`auth-google-button${status === 'ready' ? '' : ' is-hidden'}${disabled ? ' is-disabled' : ''
-          }`}
-        ref={container}
-      />
-      {status === 'unavailable' && (
-        <p aria-live="polite">{unavailableMessage}</p>
-      )}
-    </div>
-  )
-}
+import { useCallback, useEffect, useState } from 'react'
+import GoogleSignIn from '../components/GoogleSignIn.jsx'
+import Link from '../components/Link.jsx'
+import { refreshSession, setAccessToken } from '../lib/auth.js'
+import { navigate } from '../lib/navigation.js'
 
 function getErrorMessage(detail) {
   if (typeof detail === 'string') return detail
@@ -171,7 +30,7 @@ function AuthPage({ mode }) {
           if (data) setSessionMessage('already-signed-in')
         }
       })
-      .catch(() => { })
+      .catch(() => {})
       .finally(() => {
         if (active) setSessionChecked(true)
       })
@@ -250,18 +109,6 @@ function AuthPage({ mode }) {
     } catch (requestError) {
       setError(requestError.message)
     } finally {
-      setBusy(false)
-    }
-  }
-
-  async function logout() {
-    setBusy(true)
-    try {
-      await fetch('/users/logout', { method: 'POST', credentials: 'include' })
-    } finally {
-      setSession(null)
-      clearAccessToken()
-      setSessionMessage('signed-in')
       setBusy(false)
     }
   }

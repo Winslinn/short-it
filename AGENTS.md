@@ -21,15 +21,17 @@ Shortit is a URL shortener for authenticated users built with **FastAPI** (Pytho
 │   └── shortit.service         # systemd Uvicorn unit (host: winslinn.dpdns.org)
 └── src/
     ├── shortit/                # FastAPI backend package
-    │   ├── main.py             # App creation, lifespan DB init, SlowAPI handler, routers
-    │   ├── database.py         # SQLAlchemy models, SQLite/DB engine, idempotent schema updates
-    │   ├── dependencies.py     # Bearer JWT auth (get_current_user)
-    │   ├── events.py           # UserRegisteredEvent publisher & observers
-    │   ├── limiter.py          # SlowAPI Limiter backed by Redis
+    │   ├── main.py             # App factory (create_app), lifespan DB init, SlowAPI handler, routers
     │   ├── schemas.py          # Pydantic v2 request/response models & validators
+    │   ├── core/
+    │   │   ├── config.py       # Typed Pydantic BaseSettings (Settings)
+    │   │   ├── composition.py  # Composition root: engine, session_factory, SlowAPI Limiter
+    │   │   ├── database.py     # SQLAlchemy models, idempotent schema updates (initialize_database)
+    │   │   ├── dependencies.py # get_settings, get_session, Bearer JWT auth (get_current_user)
+    │   │   └── events.py       # UserRegisteredEvent publisher & observers
     │   ├── routers/
     │   │   ├── links.py        # POST /links/, GET /s/{code}
-    │   │   └── users.py        # /users/* auth & session endpoints
+    │   │   └── users.py        # create_users_router(limiter): /users/* auth & session endpoints
     │   └── services/
     │       ├── users.py        # Registration, login, Google ID token, refresh rotation
     │       ├── turnstile.py    # Cloudflare Turnstile siteverify
@@ -41,18 +43,26 @@ Shortit is a URL shortener for authenticated users built with **FastAPI** (Pytho
         ├── index.html
         └── src/
             ├── main.jsx        # React StrictMode root + @fontsource-variable fonts
-            ├── App.jsx         # Pathname router (App) + ShortenerPage + Turnstile loader
-            ├── AuthPage.jsx    # Login / signup page + GoogleSignIn (GSI)
-            ├── Link.jsx        # SPA <Link> wrapper around <a>
-            ├── navigation.js   # Zero-dependency History API SPA router (navigate, subscribeNavigation)
-            ├── auth.js         # In-memory access token, refreshSession, authenticatedFetch
-            ├── index.css       # Shared tokens, light/dark theme, layout/form primitives
-            └── App.css         # Page-specific & account-menu styles
+            ├── App.jsx         # Pathname router (App)
+            ├── pages/
+            │   ├── ShortenerPage.jsx   # Main URL shortener page & account menu
+            │   └── AuthPage.jsx        # Login / signup page
+            ├── components/
+            │   ├── Link.jsx            # SPA <Link> wrapper around <a>
+            │   └── GoogleSignIn.jsx    # Google Identity Services sign-in button
+            ├── lib/
+            │   ├── auth.js             # In-memory access token, refreshSession, authenticatedFetch
+            │   ├── navigation.js       # Zero-dependency History API SPA router (navigate, subscribeNavigation)
+            │   ├── turnstile.js        # Cloudflare Turnstile script loader & site key
+            │   └── googleIdentity.js   # Google GSI script & client config loaders
+            └── styles/
+                ├── index.css           # Shared tokens, light/dark theme, layout/form primitives
+                └── App.css             # Page-specific & account-menu styles
 ```
 
 > **Important repo quirks:**
 > - **Root `package.json` is unused** (only lists `@fontsource-variable/*`). Always run `npm` commands inside `src/frontend/`.
-> - **`shortit` CLI script** in `pyproject.toml` is a stub (`shortit/__init__.py`). Always run the API via `uvicorn shortit.main:app --app-dir src`.
+> - **`shortit` CLI script** in `pyproject.toml` is a stub (`shortit/__init__.py`). Always run the API via `uvicorn shortit.main:create_app --factory --app-dir src`.
 
 ---
 
@@ -61,7 +71,7 @@ Shortit is a URL shortener for authenticated users built with **FastAPI** (Pytho
 ### Backend (from repository root)
 ```sh
 uv sync --frozen
-uv run --frozen uvicorn shortit.main:app --app-dir src --host 127.0.0.1 --port 8000 --reload --reload-dir src
+uv run --frozen uvicorn shortit.main:create_app --factory --app-dir src --host 127.0.0.1 --port 8000 --reload --reload-dir src
 uv run pytest
 ```
 
@@ -104,18 +114,18 @@ OpenAPI, `/docs`, `/redoc`, and `/openapi.json` are intentionally disabled in `s
 ### Checklist for Adding New API Routes or Prefixes
 1. Define Pydantic schemas in `src/shortit/schemas.py`.
 2. Put business logic in `src/shortit/services/` and route handlers in `src/shortit/routers/` (mount in `src/shortit/main.py`).
-3. Protect authenticated routes with `user = Depends(get_current_user)` (`src/shortit/dependencies.py`).
-4. Rate-limit sensitive endpoints with `@limiter.limit("...")` (`src/shortit/limiter.py`) — SlowAPI requires `request: Request` in the handler signature.
+3. Protect authenticated routes with `user = Depends(get_current_user)` (`src/shortit/core/dependencies.py`).
+4. Rate-limit sensitive endpoints with `@limiter.limit("...")` (using the `limiter` created in `src/shortit/core/composition.py`) — SlowAPI requires `request: Request` in the handler signature.
 5. **Keep proxies in sync (CRITICAL):** if you add a new top-level API path prefix outside `/links/`, `/s/`, `/users/`, you **MUST** add it to:
    - `src/frontend/vite.config.js` under `server.proxy`
    - `config/Caddyfile` (`handle /<prefix>/*`)
    Otherwise, SPA fallback (`try_files {path} {path}/ /index.html` in Caddy or Vite HTML fallback) will swallow API requests and return `index.html`.
 
-### Database (`src/shortit/database.py`)
+### Database (`src/shortit/core/database.py`)
 - SQLAlchemy 2.x models: `User` (`users`), `RefreshToken` (`refresh_tokens`), `Address` (`address`).
-- Default DB is SQLite (`sqlite:///shortit.db`), configurable via `DATABASE_URL`.
-- **No Alembic:** `initialize_database()` runs in FastAPI `lifespan` using `Base.metadata.create_all(engine)` plus idempotent `ALTER TABLE` / index checks. Keep any new column additions backward-compatible and idempotent there.
-- **Do not block the asyncio event loop:** `Database` wraps sync SQLAlchemy sessions with `asyncio.to_thread(...)`; sync route handlers use `def` (so FastAPI runs them in its threadpool), while `async def` handlers/services must offload blocking I/O (SQLAlchemy, `bcrypt`, `urlopen`, Google `id_token.verify_oauth2_token`) with `asyncio.to_thread`.
+- Default DB is SQLite (`sqlite:///shortit.db`), configurable via `DATABASE_URL` in `Settings` (`src/shortit/core/config.py`).
+- **No Alembic:** `initialize_database(engine)` runs in FastAPI `lifespan` using `Base.metadata.create_all(engine)` plus idempotent `ALTER TABLE` / index checks. Keep any new column additions backward-compatible and idempotent there.
+- **Do not block the asyncio event loop:** sync route handlers use `def` (so FastAPI runs them in its threadpool), while `async def` handlers/services must offload blocking I/O (SQLAlchemy, `bcrypt`, `urlopen`, Google `id_token.verify_oauth2_token`) with `asyncio.to_thread`.
 
 ### Auth, Security & Events Invariants
 - **Secrets:** `JWT_SECRET_KEY` and `PASSWORD_SECRET` must each be at least **32 UTF-8 bytes** (returns HTTP `503` otherwise).
@@ -129,7 +139,7 @@ OpenAPI, `/docs`, `/redoc`, and `/openapi.json` are intentionally disabled in `s
   - Allows only `http` / `https` schemes and rejects URLs targeting `APP_HOSTNAME` or its subdomains.
   - `check_url_safety()` (`safe_browsing.py`) calls Google Safe Browsing v4 and maintains a thread-safe, bounded (`2048` entries) in-memory cache of positive threat matches for their `cacheDuration`.
   - `verify_turnstile_token()` (`turnstile.py`) verifies `success === True`, `action == "shorten"`, and `hostname in TURNSTILE_HOSTNAMES` in production (`TURNSTILE_TEST_MODE` bypasses action/hostname checks for local Compose only).
-- **Registration events (`src/shortit/events.py`):** `register` and `login_with_google` (for new users) publish `UserRegisteredEvent` via `ObserverDispatcher`. Observer failures are logged and swallowed so they never break user registration.
+- **Registration events (`src/shortit/core/events.py`):** `register` and `login_with_google` (for new users) publish `UserRegisteredEvent` via `ObserverDispatcher`. Observer failures are logged and swallowed so they never break user registration.
 
 ---
 
@@ -137,27 +147,27 @@ OpenAPI, `/docs`, `/redoc`, and `/openapi.json` are intentionally disabled in `s
 
 The frontend is a zero-router-dependency React 19 SPA.
 
-### SPA Routing (`navigation.js`, `Link.jsx`, `App.jsx`)
-- **Rule 1 — Internal links:** **ALWAYS** use `<Link to="/...">` from `src/frontend/src/Link.jsx` for internal application links. **NEVER** use raw `<a href="/...">` for internal pages, as full-page reloads waste memory (BFCache + re-initializing React/Turnstile/fonts).
-- **Rule 2 — Programmatic navigation:** **ALWAYS** call `navigate('/...')` from `src/frontend/src/navigation.js` (supports `{ replace: true }`). **NEVER** assign `window.location.href` / `window.location.assign` for internal SPA routes.
+### SPA Routing (`lib/navigation.js`, `components/Link.jsx`, `App.jsx`)
+- **Rule 1 — Internal links:** **ALWAYS** use `<Link to="/...">` from `src/frontend/src/components/Link.jsx` for internal application links. **NEVER** use raw `<a href="/...">` for internal pages, as full-page reloads waste memory (BFCache + re-initializing React/Turnstile/fonts).
+- **Rule 2 — Programmatic navigation:** **ALWAYS** call `navigate('/...')` from `src/frontend/src/lib/navigation.js` (supports `{ replace: true }`). **NEVER** assign `window.location.href` / `window.location.assign` for internal SPA routes.
 - **Rule 3 — Exceptions (do NOT use `<Link>`):**
   - Backend redirect links such as `/s/{code}` (e.g. shortened URLs)
   - External URLs (`https://...`), `mailto:`, `tel:`, or links with `download`
 - **Checklist when adding a new frontend view or route:**
-  1. Create the page/component in `src/frontend/src/`.
+  1. Create the page in `src/frontend/src/pages/` and reusable UI components in `src/frontend/src/components/`.
   2. Add the pathname branch in `App()` inside `src/frontend/src/App.jsx` (subscribed via `subscribeNavigation(setPathname)`).
   3. Wire all navigation to/from the new route using `<Link to="...">` and `navigate('...')`.
   4. Ensure the frontend route path does **not** collide with backend prefixes (`/users/*`, `/links/*`, `/api/*`, `/s/*`).
   5. **Clean up side effects on unmount:** SPA transitions unmount components without reloading the page. Any `useEffect` that mounts third-party widgets (e.g., `window.turnstile.remove`), registers global listeners, or starts timers **MUST** clean them up in its return function to prevent memory leaks across navigations.
 
-### Auth & Session (`src/frontend/src/auth.js`)
+### Auth & Session (`src/frontend/src/lib/auth.js`)
 - `accessToken` is kept **in JS memory only** (never `localStorage` or `sessionStorage`); refresh relies on the `HttpOnly` cookie at `/users/refresh`.
 - Use `authenticatedFetch(url, options)` for protected API requests — it deduplicates concurrent refreshes (`refreshPromise`), retries once on `401`, and broadcasts session updates via the `shortit:session` window `CustomEvent`.
 
 ### Styling, Assets & Linting
-- Styles use plain CSS custom properties in `src/frontend/src/index.css` (shared tokens, light/dark `@media (prefers-color-scheme: dark)`, `.site-shell`, `.card`, `.button`, `.form-control`) and `src/frontend/src/App.css` (account menu, form row, result card, auth-specific rules).
+- Styles use plain CSS custom properties in `src/frontend/src/styles/index.css` (shared tokens, light/dark `@media (prefers-color-scheme: dark)`, `.site-shell`, `.card`, `.button`, `.form-control`) and `src/frontend/src/styles/App.css` (account menu, form row, result card, auth-specific rules).
 - Fonts (`@fontsource-variable/manrope`, `@fontsource-variable/playfair-display`) are imported once in `src/frontend/src/main.jsx`.
-- **Oxlint (`.oxlintrc.json`)** enforces `react/rules-of-hooks` (`error`) and `react/only-export-components` (`warn`). Keep non-component helpers/constants in `.js` files (`auth.js`, `navigation.js`) and export only React components from `.jsx` files.
+- **Oxlint (`.oxlintrc.json`)** enforces `react/rules-of-hooks` (`error`) and `react/only-export-components` (`warn`). Keep non-component helpers/constants in `src/frontend/src/lib/*.js` (`auth.js`, `navigation.js`, `turnstile.js`, `googleIdentity.js`) and export only React components from `.jsx` files.
 - Always run `npm run lint` and `npm run build` in `src/frontend/` after frontend changes.
 
 ---
@@ -169,17 +179,18 @@ See `.env.example` at the repository root for a ready-to-copy template. Variable
 | Variable | Used by | Default / Compose / Prod note | Purpose |
 | --- | --- | --- | --- |
 | `APP_HOSTNAME` | API (`links.py`) | Unset; Compose `localhost`; systemd `winslinn.dpdns.org` | Blocks shortening URLs pointing to this host or its subdomains |
-| `DATABASE_URL` | API (`database.py`) | `sqlite:///shortit.db`; Compose `sqlite:////data/shortit.db` | SQLAlchemy database connection URI |
-| `JWT_SECRET_KEY` | API (`users.py`, `dependencies.py`) | Empty (Compose fallback dev secret) | HS256 signing key (`>= 32` UTF-8 bytes required) |
-| `PASSWORD_SECRET` | API (`users.py`) | Empty (Compose fallback dev secret) | HMAC key before bcrypt (`>= 32` bytes required for password auth) |
-| `REFRESH_COOKIE_SECURE` | API (`users.py`) | `true`; Compose fallback `false` | Sets `Secure` flag on `shortit_refresh` cookie (`1`/`true`/`yes`) |
-| `GOOGLE_CLIENT_ID` | API (`users.py`) | Empty | Enables Google Sign-In and `/users/google/config` |
-| `REDIS_URL` | API (`limiter.py`) | `redis://localhost:6379/0`; Compose `redis://redis:6379/0` | SlowAPI rate-limit Redis storage |
-| `SAFE_BROWSING_API_KEY` | API (`safe_browsing.py`) | Empty | Google Safe Browsing API key (required for `/links/`) |
-| `TURNSTILE_SECRET` | API (`turnstile.py`) | Empty | Production Cloudflare Turnstile secret |
-| `TURNSTILE_TEST_MODE` | API (`turnstile.py`) | Disabled; Compose `"true"` | Uses `TURNSTILE_TEST_SECRET` and skips hostname/action check |
-| `TURNSTILE_TEST_SECRET` | API (`turnstile.py`) | Empty; Compose `1x0000000000000000000000000000000AA` | Turnstile test secret when `TURNSTILE_TEST_MODE` is enabled |
-| `TURNSTILE_HOSTNAMES` | API (`turnstile.py`) | Empty; systemd `winslinn.dpdns.org` | Comma-separated allowed hostnames in production |
-| `VITE_TURNSTILE_SITE_KEY` | Frontend (`App.jsx`) | `0x4AAAAAAFww43GtJVl5TVWE`; Compose `1x00000000000000000000AA` | Public Turnstile site key baked at Vite build/dev time |
+| `DATABASE_URL` | API (`core/database.py`) | `sqlite:///shortit.db`; Compose `sqlite:////data/shortit.db` | SQLAlchemy database connection URI |
+| `JWT_SECRET_KEY` | API (`services/users.py`, `core/dependencies.py`) | Empty (Compose fallback dev secret) | HS256 signing key (`>= 32` UTF-8 bytes required) |
+| `PASSWORD_SECRET` | API (`services/users.py`) | Empty (Compose fallback dev secret) | HMAC key before bcrypt (`>= 32` bytes required for password auth) |
+| `REFRESH_COOKIE_SECURE` | API (`services/users.py`) | `true`; Compose fallback `false` | Sets `Secure` flag on `shortit_refresh` cookie (`1`/`true`/`yes`) |
+| `GOOGLE_CLIENT_ID` | API (`services/users.py`) | Empty | Enables Google Sign-In and `/users/google/config` |
+| `REDIS_URL` | API (`core/config.py`, `core/composition.py`) | `redis://localhost:6379/0`; Compose `redis://redis:6379/0` | SlowAPI rate-limit Redis storage |
+| `RATE_LIMIT_STORAGE` | API (`core/config.py`, `core/composition.py`) | `redis` (`redis` or `memory`) | Selects Redis or in-memory (`memory://`) rate-limit storage |
+| `SAFE_BROWSING_API_KEY` | API (`services/safe_browsing.py`) | Empty | Google Safe Browsing API key (required for `/links/`) |
+| `TURNSTILE_SECRET` | API (`services/turnstile.py`) | Empty | Production Cloudflare Turnstile secret |
+| `TURNSTILE_TEST_MODE` | API (`services/turnstile.py`) | Disabled; Compose `"true"` | Uses `TURNSTILE_TEST_SECRET` and skips hostname/action check |
+| `TURNSTILE_TEST_SECRET` | API (`services/turnstile.py`) | Empty; Compose `1x0000000000000000000000000000000AA` | Turnstile test secret when `TURNSTILE_TEST_MODE` is enabled |
+| `TURNSTILE_HOSTNAMES` | API (`services/turnstile.py`) | Empty; systemd `winslinn.dpdns.org` | Comma-separated allowed hostnames in production |
+| `VITE_TURNSTILE_SITE_KEY` | Frontend (`lib/turnstile.js`) | `0x4AAAAAAFww43GtJVl5TVWE`; Compose `1x00000000000000000000AA` | Public Turnstile site key baked at Vite build/dev time |
 | `VITE_API_PROXY_TARGET` | Frontend (`vite.config.js`) | `http://127.0.0.1:8000`; Compose `http://api:8000` | Dev proxy target for `/links/`, `/s/`, `/users/` |
 | `SHORTIT_BIND_ADDRESS` | Compose (`compose.yaml`) | `127.0.0.1` | Host bind IP for published ports `18000` and `15173` |

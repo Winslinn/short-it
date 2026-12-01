@@ -2,7 +2,6 @@ import hashlib
 import json
 import logging
 import math
-import os
 import threading
 import time
 from urllib.error import HTTPError, URLError
@@ -10,6 +9,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from fastapi import HTTPException
+
+from shortit.core.config import Settings
 
 SAFE_BROWSING_URL = "https://safebrowsing.googleapis.com/v4/threatMatches:find"
 SAFE_BROWSING_TIMEOUT_SECONDS = 5
@@ -19,9 +20,9 @@ logger = logging.getLogger(__name__)
 _cache: dict[str, tuple[float, bool]] = {}
 _cache_lock = threading.Lock()
 
-def check_url_safety(url: str) -> None:
+def check_url_safety(url: str, settings: Settings) -> None:
     """Raise if Safe Browsing flags the URL or the check cannot be completed."""
-    api_key = os.getenv("SAFE_BROWSING_API_KEY", "").strip()
+    api_key = settings.safe_browsing_api_key.strip()
     if not api_key:
         raise HTTPException(
             status_code=503,

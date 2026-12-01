@@ -44,6 +44,8 @@
   color: var(--text);
   cursor: pointer;
   list-style: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .account-menu summary::-webkit-details-marker {

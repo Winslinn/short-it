@@ -1,14 +1,25 @@
-import os
+from collections.abc import Iterator
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
-from shortit.database import get_session, User
+from shortit.core.config import Settings
+from shortit.core.database import User
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_session(request: Request) -> Iterator[Session]:
+    session_factory: sessionmaker[Session] = request.app.state.session_factory
+    with session_factory() as session:
+        yield session
 
 
 def get_current_user(
@@ -17,6 +28,7 @@ def get_current_user(
         Depends(_bearer_scheme),
     ],
     session: Annotated[Session, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> User:
     unauthorized = HTTPException(
         status_code=401,
@@ -26,7 +38,7 @@ def get_current_user(
     if credentials is None:
         raise unauthorized
 
-    secret = os.getenv("JWT_SECRET_KEY", "").strip()
+    secret = settings.jwt_secret_key.strip()
     if len(secret.encode("utf-8")) < 32:
         raise HTTPException(
             status_code=503,

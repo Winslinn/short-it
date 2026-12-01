@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -16,25 +15,26 @@ from google.oauth2 import id_token
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from shortit.database import RefreshToken, User
-from shortit.events import UserRegisteredEvent, publish_user_registered
+from shortit.core.config import Settings
+from shortit.core.database import RefreshToken, User
+from shortit.core.events import UserRegisteredEvent, publish_user_registered
 from shortit.schemas import AuthResponse, LoginRequest, UserCreate
 
 ACCESS_TOKEN_SECONDS = 5 * 60
 REFRESH_TOKEN_DAYS = 30
 _dummy_password_hash = bcrypt.hashpw(b"shortit-dummy-password", bcrypt.gensalt())
 
-def _jwt_secret() -> str:
-    secret = os.getenv("JWT_SECRET_KEY", "").strip()
+def _jwt_secret(settings: Settings) -> str:
+    secret = settings.jwt_secret_key.strip()
     if len(secret.encode("utf-8")) < 32:
         raise HTTPException(status_code=503, detail="Authentication is not configured.")
     return secret
 
-def _refresh_cookie_secure() -> bool:
-    return os.getenv("REFRESH_COOKIE_SECURE", "true").strip().lower() in {"1", "true", "yes"}
+def _refresh_cookie_secure(settings: Settings) -> bool:
+    return settings.refresh_cookie_secure
 
-def _password_secret() -> bytes:
-    secret = os.getenv("PASSWORD_SECRET", "").encode("utf-8")
+def _password_secret(settings: Settings) -> bytes:
+    secret = settings.password_secret.encode("utf-8")
     if len(secret) < 32:
         raise HTTPException(status_code=503, detail="Password hashing is not configured.")
     return secret
@@ -75,28 +75,28 @@ def _record_refresh_reuse(
     _revoke_refresh_family(session, stored.user_id, stored.family_id, detected_at)
     session.commit()
 
-def _create_access_token(user: User) -> str:
+def _create_access_token(user: User, settings: Settings) -> str:
     now = datetime.now(UTC)
     return jwt.encode(
         {"sub": str(user.id), "iat": now, "exp": now + timedelta(seconds=ACCESS_TOKEN_SECONDS)},
-        _jwt_secret(),
+        _jwt_secret(settings),
         algorithm="HS256",
     )
 
-def _set_refresh_cookie(response: Response, token: str) -> None:
+def _set_refresh_cookie(response: Response, token: str, settings: Settings) -> None:
     response.set_cookie(
         key="shortit_refresh",
         value=token,
         max_age=REFRESH_TOKEN_DAYS * 24 * 60 * 60,
         httponly=True,
-        secure=_refresh_cookie_secure(),
+        secure=_refresh_cookie_secure(settings),
         samesite="strict",
         path="/users",
     )
 
-def _auth_response(user: User) -> AuthResponse:
+def _auth_response(user: User, settings: Settings) -> AuthResponse:
     return AuthResponse(
-        access_token=_create_access_token(user),
+        access_token=_create_access_token(user, settings),
         token_type="bearer",
         expires_in=ACCESS_TOKEN_SECONDS,
         user=user,
@@ -106,10 +106,11 @@ def _issue_refresh_token(
     session: Session,
     user: User,
     response: Response,
+    settings: Settings,
     family_id: str | None = None,
 ) -> None:
     # Fail before committing a user or refresh token if deployment secrets are missing.
-    _jwt_secret()
+    _jwt_secret(settings)
     raw_token = secrets.token_urlsafe(48)
     expires_at = datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_DAYS)
     session.add(
@@ -121,9 +122,14 @@ def _issue_refresh_token(
         )
     )
     session.commit()
-    _set_refresh_cookie(response, raw_token)
+    _set_refresh_cookie(response, raw_token, settings)
 
-async def register(data: UserCreate, session: Session, response: Response) -> AuthResponse:
+async def register(
+    data: UserCreate,
+    session: Session,
+    response: Response,
+    settings: Settings,
+) -> AuthResponse:
     email = data.email
     if session.scalar(select(User.id).where(User.email == email)) is not None:
         raise HTTPException(
@@ -132,7 +138,7 @@ async def register(data: UserCreate, session: Session, response: Response) -> Au
         )
 
     password = data.password.get_secret_value().encode("utf-8")
-    password_material = _password_material(password, _password_secret())
+    password_material = _password_material(password, _password_secret(settings))
     password_hash = await asyncio.to_thread(bcrypt.hashpw, password_material, bcrypt.gensalt())
     registered_at = datetime.now(UTC).isoformat()
     user = User(
@@ -150,7 +156,7 @@ async def register(data: UserCreate, session: Session, response: Response) -> Au
             registered_at=registered_at,
             provider="password",
         )
-        _issue_refresh_token(session, user, response)
+        _issue_refresh_token(session, user, response, settings)
     except Exception:
         session.rollback()
         # A concurrent registration can win after the initial existence check.
@@ -160,11 +166,16 @@ async def register(data: UserCreate, session: Session, response: Response) -> Au
                 detail={"code": "already_registered", "message": "This email is already registered."},
             ) from None
         raise
-    auth_response = _auth_response(user)
+    auth_response = _auth_response(user, settings)
     await publish_user_registered(event)
     return auth_response
 
-async def login(data: LoginRequest, session: Session, response: Response) -> AuthResponse:
+async def login(
+    data: LoginRequest,
+    session: Session,
+    response: Response,
+    settings: Settings,
+) -> AuthResponse:
     user = session.scalar(select(User).where(User.email == data.email))
     password_hash = (
         user.password_hash.encode("ascii")
@@ -172,7 +183,7 @@ async def login(data: LoginRequest, session: Session, response: Response) -> Aut
         else _dummy_password_hash
     )
     password = data.password.get_secret_value().encode("utf-8")
-    password_material = _password_material(password, _password_secret())
+    password_material = _password_material(password, _password_secret(settings))
     password_matches, legacy_password_matches = await asyncio.gather(
         asyncio.to_thread(bcrypt.checkpw, password_material, password_hash),
         asyncio.to_thread(bcrypt.checkpw, password, password_hash),
@@ -197,11 +208,16 @@ async def login(data: LoginRequest, session: Session, response: Response) -> Aut
     ):
         raise HTTPException(status_code=401, detail="Email or password is incorrect.")
 
-    _issue_refresh_token(session, user, response)
-    return _auth_response(user)
+    _issue_refresh_token(session, user, response, settings)
+    return _auth_response(user, settings)
 
-def refresh(token: str | None, session: Session, response: Response) -> AuthResponse:
-    _jwt_secret()
+def refresh(
+    token: str | None,
+    session: Session,
+    response: Response,
+    settings: Settings,
+) -> AuthResponse:
+    _jwt_secret(settings)
     if not token:
         raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
 
@@ -268,10 +284,15 @@ def refresh(token: str | None, session: Session, response: Response) -> AuthResp
         )
     )
     session.commit()
-    _set_refresh_cookie(response, raw_token)
-    return _auth_response(user)
+    _set_refresh_cookie(response, raw_token, settings)
+    return _auth_response(user, settings)
 
-def logout(token: str | None, session: Session, response: Response) -> dict[str, bool]:
+def logout(
+    token: str | None,
+    session: Session,
+    response: Response,
+    settings: Settings,
+) -> dict[str, bool]:
     if token:
         session.execute(
             update(RefreshToken)
@@ -285,7 +306,7 @@ def logout(token: str | None, session: Session, response: Response) -> dict[str,
     response.delete_cookie(
         key="shortit_refresh",
         httponly=True,
-        secure=_refresh_cookie_secure(),
+        secure=_refresh_cookie_secure(settings),
         samesite="strict",
         path="/users",
     )
@@ -295,8 +316,9 @@ async def login_with_google(
     credential: str,
     session: Session,
     response: Response,
+    settings: Settings,
 ) -> AuthResponse:
-    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    client_id = settings.google_client_id.strip()
     if not client_id:
         raise HTTPException(status_code=503, detail="Google sign-in is not configured.")
 
@@ -327,10 +349,7 @@ async def login_with_google(
     registered_at = datetime.now(UTC).isoformat()
     if user is None:
         user = session.scalar(select(User).where(User.email == email))
-        if user is not None:
-            # Google has verified ownership of this email address.
-            user.google_sub = google_sub
-        else:
+        if user is None:
             user = User(
                 email=email,
                 google_sub=google_sub,
@@ -340,6 +359,13 @@ async def login_with_google(
             )
             session.add(user)
             is_new_user = True
+
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="This account is inactive.")
+
+    if user.google_sub != google_sub:
+        # Google has verified ownership of this email address.
+        user.google_sub = google_sub
 
     event: UserRegisteredEvent | None = None
     try:
@@ -351,11 +377,11 @@ async def login_with_google(
                 registered_at=registered_at,
                 provider="google",
             )
-        _issue_refresh_token(session, user, response)
+        _issue_refresh_token(session, user, response, settings)
     except Exception:
         session.rollback()
         raise HTTPException(status_code=409, detail="Could not create your account. Please try again.") from None
-    auth_response = _auth_response(user)
+    auth_response = _auth_response(user, settings)
     if event is not None:
         await publish_user_registered(event)
     return auth_response
