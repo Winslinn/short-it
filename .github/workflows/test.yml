@@ -1,0 +1,33 @@
+name: Test new features
+
+on:
+  pull_request:
+    branches: 
+      - main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and start
+        run: docker compose up -d --build --wait
+
+      - name: Test frontend
+        working-directory: src/frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+        
+      - name: Run tests
+        run: docker compose exec -T api pytest
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v
