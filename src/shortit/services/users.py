@@ -327,10 +327,7 @@ async def login_with_google(
     registered_at = datetime.now(UTC).isoformat()
     if user is None:
         user = session.scalar(select(User).where(User.email == email))
-        if user is not None:
-            # Google has verified ownership of this email address.
-            user.google_sub = google_sub
-        else:
+        if user is None:
             user = User(
                 email=email,
                 google_sub=google_sub,
@@ -340,6 +337,13 @@ async def login_with_google(
             )
             session.add(user)
             is_new_user = True
+
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="This account is inactive.")
+
+    if user.google_sub != google_sub:
+        # Google has verified ownership of this email address.
+        user.google_sub = google_sub
 
     event: UserRegisteredEvent | None = None
     try:
