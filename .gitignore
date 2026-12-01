@@ -5,7 +5,7 @@ build/
 dist/
 wheels/
 *.egg-info
-test*.py
+.pytest_cache
 
 # Virtual environments & modules
 .venv
