@@ -1,4 +1,4 @@
-import { navigate } from './navigation.js'
+import { navigate } from '../lib/navigation.js'
 
 export default function Link({ to, onClick, target, replace = false, ...props }) {
   function handleClick(event) {
