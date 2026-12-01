@@ -4,15 +4,17 @@ services:
       context: .
       dockerfile: Dockerfile
     env_file:
-      - /etc/shortit/shortit.env
-      - /etc/shortit/google_cloud.env
-      - /etc/shortit/turnstile.env
+      - path: .env
+        required: false
     environment:
       APP_HOSTNAME: localhost
       DATABASE_URL: sqlite:////data/shortit.db
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-development-secret-change-this-value}
+      PASSWORD_SECRET: ${PASSWORD_SECRET:-local-development-password-secret-change-this}
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-false}
       REDIS_URL: redis://redis:6379/0
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      SAFE_BROWSING_API_KEY: ${SAFE_BROWSING_API_KEY:-}
       TURNSTILE_TEST_MODE: "true"
       TURNSTILE_TEST_SECRET: 1x0000000000000000000000000000000AA
     ports:

@@ -230,7 +230,7 @@ a {
 
 .button:focus-visible,
 .form-control:focus-visible,
-.site-actions > a:not(.button):focus-visible,
+.site-actions>a:not(.button):focus-visible,
 .account-menu summary:focus-visible,
 .account-menu ul button:focus-visible,
 .result-card:focus-within {
