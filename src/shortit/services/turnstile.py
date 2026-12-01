@@ -1,27 +1,19 @@
 import json
-import os
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request as UrlRequest, urlopen
 
 from fastapi import HTTPException
 
+from shortit.core.config import Settings
 
-def verify_turnstile_token(token: str, remote_ip: str | None) -> bool:
-    test_mode = os.getenv("TURNSTILE_TEST_MODE", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
-    secret = os.getenv(
-        "TURNSTILE_TEST_SECRET" if test_mode else "TURNSTILE_SECRET",
-        "",
+
+def verify_turnstile_token(token: str, remote_ip: str | None, settings: Settings) -> bool:
+    test_mode = settings.turnstile_test_mode
+    secret = (
+        settings.turnstile_test_secret if test_mode else settings.turnstile_secret
     ).strip()
-    expected_hostnames = {
-        hostname.strip().lower().rstrip(".")
-        for hostname in os.getenv("TURNSTILE_HOSTNAMES", "").split(",")
-        if hostname.strip()
-    }
+    expected_hostnames = settings.turnstile_hostname_set
     if not secret or (not expected_hostnames and not test_mode):
         raise HTTPException(
             status_code=503,
