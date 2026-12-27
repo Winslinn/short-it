@@ -10,6 +10,19 @@ function getErrorMessage(detail) {
   return 'Something went wrong. Please try again.'
 }
 
+function getSafeNextPath() {
+  const next = new URLSearchParams(window.location.search).get('next')
+  if (
+    typeof next === 'string' &&
+    next.startsWith('/') &&
+    !next.startsWith('//') &&
+    !next.startsWith('/\\')
+  ) {
+    return next
+  }
+  return '/'
+}
+
 function AuthPage({ mode }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -64,9 +77,8 @@ function AuthPage({ mode }) {
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(getErrorMessage(data.detail))
       setAccessToken(data.access_token)
-      setSession(data)
-      setSessionMessage('signed-in')
       setPassword('')
+      navigate(getSafeNextPath(), { replace: true })
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -100,12 +112,7 @@ function AuthPage({ mode }) {
       }
       setAccessToken(data.access_token)
       setPassword('')
-      if (requestedMode === 'register') {
-        navigate('/')
-        return
-      }
-      setSession(data)
-      setSessionMessage('signed-in')
+      navigate(getSafeNextPath(), { replace: true })
     } catch (requestError) {
       setError(requestError.message)
     } finally {

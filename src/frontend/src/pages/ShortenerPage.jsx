@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import Link from '../components/Link.jsx'
-import { authenticatedFetch, clearAccessToken, refreshSession } from '../lib/auth.js'
+import SiteHeader from '../components/SiteHeader.jsx'
+import { authenticatedFetch } from '../lib/auth.js'
 import { loadTurnstile, turnstileSiteKey } from '../lib/turnstile.js'
 
 const initialState = {
@@ -12,71 +12,12 @@ const initialState = {
 function ShortenerPage() {
   const [url, setUrl] = useState('')
   const [result, setResult] = useState(initialState)
-  const [account, setAccount] = useState(null)
-  const [accountChecked, setAccountChecked] = useState(false)
-  const [loggingOut, setLoggingOut] = useState(false)
-  const [accountError, setAccountError] = useState('')
   const [copied, setCopied] = useState(false)
   const [turnstileToken, setTurnstileToken] = useState('')
   const [turnstileError, setTurnstileError] = useState('')
   const [widgetReady, setWidgetReady] = useState(false)
   const widgetContainer = useRef(null)
   const widgetId = useRef(null)
-  const accountMenu = useRef(null)
-
-  useEffect(() => {
-    let active = true
-    const updateSession = (event) => {
-      if (!active) return
-      setAccount(event.detail?.user || null)
-      setAccountChecked(true)
-    }
-
-    window.addEventListener('shortit:session', updateSession)
-
-    refreshSession()
-      .then((session) => {
-        updateSession({ detail: session })
-      })
-      .catch(() => {
-        updateSession({ detail: null })
-      })
-
-    return () => {
-      active = false
-      window.removeEventListener('shortit:session', updateSession)
-    }
-  }, [])
-
-  useEffect(() => {
-    function closeAccountMenu(event) {
-      if (accountMenu.current && !accountMenu.current.contains(event.target)) {
-        accountMenu.current.open = false
-      }
-    }
-
-    document.addEventListener('pointerdown', closeAccountMenu)
-    return () => document.removeEventListener('pointerdown', closeAccountMenu)
-  }, [])
-
-  async function logout() {
-    setLoggingOut(true)
-    setAccountError('')
-    try {
-      const response = await fetch('/users/logout', {
-        method: 'POST',
-        credentials: 'include',
-      })
-      if (!response.ok) throw new Error('Logout request failed.')
-      clearAccessToken()
-      setAccount(null)
-      if (accountMenu.current) accountMenu.current.open = false
-    } catch {
-      setAccountError('Could not log out. Please try again.')
-    } finally {
-      setLoggingOut(false)
-    }
-  }
 
   const canSubmit = useMemo(() => {
     return (
@@ -201,74 +142,7 @@ function ShortenerPage() {
 
   return (
     <main className="site-shell">
-      <header className="site-header" aria-label="Short it">
-        <Link className="site-brand" to="/" aria-label="Short it home">
-          <picture>
-            <source
-              media="(prefers-color-scheme: dark)"
-              srcSet="/brand/short-it-horizontal-dark.svg"
-            />
-            <img src="/brand/short-it-horizontal.svg" alt="Short it" />
-          </picture>
-        </Link>
-        <nav className="site-actions" aria-label="Account">
-          {!accountChecked ? (
-            <span aria-hidden="true" />
-          ) : account ? (
-            <details className="account-menu" ref={accountMenu}>
-              <summary aria-label={`Account menu for ${account.email}`}>
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M18 20a6 6 0 0 0-12 0" />
-                  <circle cx="12" cy="10" r="4" />
-                </svg>
-                <span title={account.email}>
-                  {account.email}
-                </span>
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </summary>
-              <ul>
-                {accountError && (
-                  <li role="alert">
-                    {accountError}
-                  </li>
-                )}
-                <li>
-                  <button type="button" onClick={logout} disabled={loggingOut}>
-                    {loggingOut ? 'Logging out…' : 'Log out'}
-                  </button>
-                </li>
-              </ul>
-            </details>
-          ) : (
-            <>
-              <Link to="/login">
-                Log In
-              </Link>
-              <Link className="button button--primary button--small" to="/signup">
-                Sign Up
-              </Link>
-            </>
-          )}
-        </nav>
-      </header>
+      <SiteHeader currentPath="/" />
 
       <section className="page-layout page-layout--split" id="shortener">
         <div className="page-intro">
