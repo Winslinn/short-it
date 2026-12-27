@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './styles/App.css'
 import { refreshSession } from './lib/auth.js'
 import { navigate, subscribeNavigation } from './lib/navigation.js'
@@ -11,13 +11,36 @@ const PROTECTED_PATHS = new Set(['/analytics', '/settings'])
 
 function App() {
   const [pathname, setPathname] = useState(window.location.pathname)
-  const [authState, setAuthState] = useState({ pathname: null, status: 'idle' })
+  const [authStatus, setAuthStatus] = useState('idle')
+  const authStatusRef = useRef('idle')
   const isProtected = PROTECTED_PATHS.has(pathname)
 
   useEffect(() => subscribeNavigation(setPathname), [])
 
   useEffect(() => {
-    if (!isProtected) return undefined
+    const handleSessionChange = (event) => {
+      if (event.detail) {
+        authStatusRef.current = 'authenticated'
+        setAuthStatus('authenticated')
+        return
+      }
+
+      const wasAuthenticated = authStatusRef.current === 'authenticated'
+      authStatusRef.current = 'unauthenticated'
+      setAuthStatus('unauthenticated')
+      if (wasAuthenticated && PROTECTED_PATHS.has(window.location.pathname)) {
+        navigate(`/login?next=${encodeURIComponent(window.location.pathname)}`, { replace: true })
+      }
+    }
+
+    window.addEventListener('shortit:session', handleSessionChange)
+    return () => {
+      window.removeEventListener('shortit:session', handleSessionChange)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isProtected || authStatusRef.current === 'authenticated') return undefined
 
     let active = true
     const redirectToLogin = () => {
@@ -28,15 +51,18 @@ function App() {
       .then((data) => {
         if (!active) return
         if (!data) {
-          setAuthState({ pathname, status: 'unauthenticated' })
+          authStatusRef.current = 'unauthenticated'
+          setAuthStatus('unauthenticated')
           redirectToLogin()
           return
         }
-        setAuthState({ pathname, status: 'authenticated' })
+        authStatusRef.current = 'authenticated'
+        setAuthStatus('authenticated')
       })
       .catch(() => {
         if (!active) return
-        setAuthState({ pathname, status: 'unauthenticated' })
+        authStatusRef.current = 'unauthenticated'
+        setAuthStatus('unauthenticated')
         redirectToLogin()
       })
 
@@ -44,24 +70,6 @@ function App() {
       active = false
     }
   }, [isProtected, pathname])
-
-  useEffect(() => {
-    if (!isProtected || authState.pathname !== pathname || authState.status !== 'authenticated') {
-      return undefined
-    }
-
-    const handleSessionChange = (event) => {
-      if (!event.detail) {
-        setAuthState({ pathname, status: 'unauthenticated' })
-        navigate(`/login?next=${encodeURIComponent(pathname)}`, { replace: true })
-      }
-    }
-
-    window.addEventListener('shortit:session', handleSessionChange)
-    return () => {
-      window.removeEventListener('shortit:session', handleSessionChange)
-    }
-  }, [isProtected, authState, pathname])
 
   if (pathname === '/signup' || pathname === '/login' || pathname === '/auth') {
     return (
@@ -72,7 +80,7 @@ function App() {
   }
 
   if (isProtected) {
-    if (authState.pathname !== pathname || authState.status !== 'authenticated') {
+    if (authStatus !== 'authenticated') {
       return null
     }
     if (pathname === '/analytics') return <AnalyticsPage />
