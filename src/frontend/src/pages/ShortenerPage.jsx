@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import SiteHeader from '../components/SiteHeader.jsx'
-import { authenticatedFetch } from '../lib/auth.js'
 import { loadTurnstile, turnstileSiteKey } from '../lib/turnstile.js'
 
 const initialState = {
@@ -70,7 +68,7 @@ function ShortenerPage() {
     let shortened = false
 
     try {
-      const response = await authenticatedFetch('/links/', {
+      const response = await fetch('/links/', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -84,7 +82,7 @@ function ShortenerPage() {
       const data = await response.json().catch(() => ({}))
 
       if (!response.ok) {
-        throw new Error(data.detail || 'Could not shorten this link.')
+        throw new Error(data.detail || data.error || 'Could not shorten this link.')
       }
 
       if (typeof data.id !== 'string' || !data.id) {
@@ -141,10 +139,7 @@ function ShortenerPage() {
   }
 
   return (
-    <main className="site-shell">
-      <SiteHeader currentPath="/" />
-
-      <section className="page-layout page-layout--split" id="shortener">
+    <section className="page-layout page-layout--split" id="shortener">
         <div className="page-intro">
           <h1 className="page-title">Shorten links. Keep things simple.</h1>
           <p className="page-lead">
@@ -198,7 +193,6 @@ function ShortenerPage() {
           )}
         </form>
       </section>
-    </main>
   )
 }
 

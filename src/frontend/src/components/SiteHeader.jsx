@@ -1,18 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import Link from './Link.jsx'
+import { Link, NavLink } from 'react-router'
 import { clearAccessToken, refreshSession } from '../lib/auth.js'
+import { getResolvedTheme, subscribeTheme, toggleTheme } from '../lib/theme.js'
 
 const menuLinks = [
   { to: '/analytics', label: 'Analytics' },
   { to: '/settings', label: 'Settings' },
 ]
 
-function SiteHeader({ currentPath = '/' }) {
+function SiteHeader() {
   const [account, setAccount] = useState(null)
   const [accountChecked, setAccountChecked] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [accountError, setAccountError] = useState('')
+  const [theme, setTheme] = useState(() => getResolvedTheme())
   const accountMenu = useRef(null)
+
+  useEffect(() => subscribeTheme(setTheme), [])
 
   useEffect(() => {
     let active = true
@@ -75,15 +79,66 @@ function SiteHeader({ currentPath = '/' }) {
   return (
     <header className="site-header" aria-label="Short it">
       <Link className="site-brand" to="/" aria-label="Short it home">
-        <picture>
-          <source
-            media="(prefers-color-scheme: dark)"
-            srcSet="/brand/short-it-horizontal-dark.svg"
-          />
-          <img src="/brand/short-it-horizontal.svg" alt="Short it" />
-        </picture>
+        <img
+          src={theme === 'dark' ? '/brand/short-it-horizontal-dark.svg' : '/brand/short-it-horizontal.svg'}
+          alt="Short it"
+        />
       </Link>
+      {account && (
+        <nav className="site-nav" aria-label="Workspace">
+          {menuLinks.map(({ to, label }) => (
+            <NavLink
+              key={to}
+              to={to}
+              className={({ isActive }) => (isActive ? 'is-active' : undefined)}
+            >
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+      )}
       <nav className="site-actions" aria-label="Account">
+        <button
+          type="button"
+          className="theme-toggle"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        >
+          {theme === 'dark' ? (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" />
+              <path d="m19.07 4.93-1.41 1.41" />
+            </svg>
+          ) : (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+          )}
+        </button>
         {!accountChecked ? (
           <span aria-hidden="true" />
         ) : account ? (
@@ -102,7 +157,7 @@ function SiteHeader({ currentPath = '/' }) {
                 <circle cx="12" cy="10" r="4" />
               </svg>
               <span title={account.email}>
-                {account.email}
+                {account.display_name?.trim() || account.email}
               </span>
               <svg
                 aria-hidden="true"
@@ -122,21 +177,17 @@ function SiteHeader({ currentPath = '/' }) {
                   {accountError}
                 </li>
               )}
-              {menuLinks.map(({ to, label }) => {
-                const isActive = currentPath === to
-                return (
-                  <li key={to}>
-                    <Link
-                      to={to}
-                      className={isActive ? 'is-active' : undefined}
-                      aria-current={isActive ? 'page' : undefined}
-                      onClick={closeMenu}
-                    >
-                      {label}
-                    </Link>
-                  </li>
-                )
-              })}
+              {menuLinks.map(({ to, label }) => (
+                <li key={to} className="account-menu-mobile-link">
+                  <NavLink
+                    to={to}
+                    className={({ isActive }) => (isActive ? 'is-active' : undefined)}
+                    onClick={closeMenu}
+                  >
+                    {label}
+                  </NavLink>
+                </li>
+              ))}
               <li className="account-menu-divider">
                 <button type="button" onClick={logout} disabled={loggingOut}>
                   {loggingOut ? 'Logging out…' : 'Log out'}
