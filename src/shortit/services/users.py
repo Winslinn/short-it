@@ -18,7 +18,13 @@ from sqlalchemy.orm import Session
 from shortit.core.config import Settings
 from shortit.core.database import RefreshToken, User
 from shortit.core.events import UserRegisteredEvent, publish_user_registered
-from shortit.schemas import AuthResponse, LoginRequest, UserCreate
+from shortit.schemas import (
+    AuthResponse,
+    LoginRequest,
+    PasswordChangeRequest,
+    ProfileUpdateRequest,
+    UserCreate,
+)
 
 ACCESS_TOKEN_SECONDS = 5 * 60
 REFRESH_TOKEN_DAYS = 30
@@ -312,6 +318,71 @@ def logout(
     )
     return {"logged_out": True}
 
+
+async def change_password(
+    user: User,
+    data: PasswordChangeRequest,
+    session: Session,
+    settings: Settings,
+) -> dict[str, bool]:
+    secret = _password_secret(settings)
+    if user.password_hash is not None:
+        if data.current_password is None or not data.current_password.get_secret_value():
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+        current_bytes = data.current_password.get_secret_value().encode("utf-8")
+        current_material = _password_material(current_bytes, secret)
+        stored_hash = user.password_hash.encode("ascii")
+        password_matches, legacy_matches = await asyncio.gather(
+            asyncio.to_thread(bcrypt.checkpw, current_material, stored_hash),
+            asyncio.to_thread(bcrypt.checkpw, current_bytes, stored_hash),
+        )
+        if not (password_matches or legacy_matches):
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+
+    new_bytes = data.new_password.get_secret_value().encode("utf-8")
+    new_material = _password_material(new_bytes, secret)
+    new_hash = await asyncio.to_thread(bcrypt.hashpw, new_material, bcrypt.gensalt())
+    user.password_hash = new_hash.decode("ascii")
+    session.commit()
+    return {"updated": True}
+
+
+def logout_all(
+    user: User,
+    session: Session,
+    response: Response,
+    settings: Settings,
+) -> dict[str, bool]:
+    session.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.user_id == user.id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=datetime.now(UTC).isoformat())
+    )
+    session.commit()
+    response.delete_cookie(
+        key="shortit_refresh",
+        httponly=True,
+        secure=_refresh_cookie_secure(settings),
+        samesite="strict",
+        path="/users",
+    )
+    return {"logged_out": True}
+
+
+def update_profile(
+    user: User,
+    data: ProfileUpdateRequest,
+    session: Session,
+) -> User:
+    user.display_name = data.display_name
+    session.commit()
+    session.refresh(user)
+    return user
+
+
 async def login_with_google(
     credential: str,
     session: Session,
@@ -343,6 +414,12 @@ async def login_with_google(
     ):
         raise HTTPException(status_code=401, detail="Google sign-in could not be verified.")
     email = email_claim.strip().lower()
+    raw_name = claims.get("name")
+    google_name = (
+        raw_name.strip()[:80]
+        if isinstance(raw_name, str) and raw_name.strip()
+        else None
+    )
 
     user = session.scalar(select(User).where(User.google_sub == google_sub))
     is_new_user = False
@@ -354,6 +431,7 @@ async def login_with_google(
                 email=email,
                 google_sub=google_sub,
                 password_hash=None,
+                display_name=google_name,
                 is_active=True,
                 created_at=registered_at,
             )
@@ -366,6 +444,9 @@ async def login_with_google(
     if user.google_sub != google_sub:
         # Google has verified ownership of this email address.
         user.google_sub = google_sub
+
+    if user.display_name is None and google_name is not None:
+        user.display_name = google_name
 
     event: UserRegisteredEvent | None = None
     try:

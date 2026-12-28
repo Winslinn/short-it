@@ -20,6 +20,7 @@ class User(Base):
         nullable=True,
     )
     password_hash: Mapped[str | None] = mapped_column(nullable=True)
+    display_name: Mapped[str | None] = mapped_column(nullable=True)
     is_active: Mapped[bool] = mapped_column(
         nullable=False,
         default=True,
@@ -27,6 +28,14 @@ class User(Base):
     created_at: Mapped[str] = mapped_column(
         nullable=False,
     )
+
+    @property
+    def has_password(self) -> bool:
+        return self.password_hash is not None
+
+    @property
+    def has_google(self) -> bool:
+        return self.google_sub is not None
 
     def __repr__(self) -> str:
         return f"User(id={self.id}, email={self.email!r})"
@@ -61,6 +70,7 @@ class Address(Base):
         index=True,
     )
     clicks: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[str | None] = mapped_column(nullable=True)
 
     def __repr__(self) -> str:
         return f"Address(id={self.id}, url={self.url})"
@@ -71,6 +81,15 @@ def initialize_database(engine: Engine) -> None:
 
     tables = set(inspect(engine).get_table_names())
     with engine.begin() as connection:
+        if "users" in tables:
+            user_columns = {
+                column["name"] for column in inspect(engine).get_columns("users")
+            }
+            if "display_name" not in user_columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE users ADD COLUMN display_name VARCHAR"
+                )
+
         if "address" in tables:
             address_columns = {
                 column["name"] for column in inspect(engine).get_columns("address")
@@ -82,6 +101,10 @@ def initialize_database(engine: Engine) -> None:
             if "clicks" not in address_columns:
                 connection.exec_driver_sql(
                     "ALTER TABLE address ADD COLUMN clicks INTEGER NOT NULL DEFAULT 0"
+                )
+            if "created_at" not in address_columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE address ADD COLUMN created_at VARCHAR"
                 )
 
         if "refresh_tokens" in tables:

@@ -4,7 +4,15 @@ from sqlalchemy.orm import Session
 
 from shortit.core.config import Settings
 from shortit.core.dependencies import get_current_user, get_session, get_settings
-from shortit.schemas import AuthResponse, GoogleLoginRequest, LoginRequest, UserCreate, UserRead
+from shortit.schemas import (
+    AuthResponse,
+    GoogleLoginRequest,
+    LoginRequest,
+    PasswordChangeRequest,
+    ProfileUpdateRequest,
+    UserCreate,
+    UserRead,
+)
 from shortit.services import users as users_service
 
 
@@ -85,5 +93,33 @@ def create_users_router(limiter: Limiter) -> APIRouter:
     @router.get("/me", response_model=UserRead)
     async def me(user=Depends(get_current_user)):
         return user
+
+    @router.patch("/me", response_model=UserRead)
+    def update_me(
+        data: ProfileUpdateRequest,
+        user=Depends(get_current_user),
+        session: Session = Depends(get_session),
+    ):
+        return users_service.update_profile(user, data, session)
+
+    @router.post("/password")
+    @limiter.limit("5/minute")
+    async def change_password_route(
+        request: Request,
+        data: PasswordChangeRequest,
+        user=Depends(get_current_user),
+        session: Session = Depends(get_session),
+        settings: Settings = Depends(get_settings),
+    ) -> dict[str, bool]:
+        return await users_service.change_password(user, data, session, settings)
+
+    @router.post("/logout-all")
+    def logout_all_route(
+        response: Response,
+        user=Depends(get_current_user),
+        session: Session = Depends(get_session),
+        settings: Settings = Depends(get_settings),
+    ) -> dict[str, bool]:
+        return users_service.logout_all(user, session, response, settings)
 
     return router
