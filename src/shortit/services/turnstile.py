@@ -9,7 +9,7 @@ from shortit.core.config import Settings
 
 
 def verify_turnstile_token(token: str, remote_ip: str | None, settings: Settings) -> bool:
-    test_mode = settings.turnstile_test_mode
+    test_mode = settings.test_mode
     secret = (
         settings.turnstile_test_secret if test_mode else settings.turnstile_secret
     ).strip()

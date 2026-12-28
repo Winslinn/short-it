@@ -22,6 +22,9 @@ _cache_lock = threading.Lock()
 
 def check_url_safety(url: str, settings: Settings) -> None:
     """Raise if Safe Browsing flags the URL or the check cannot be completed."""
+    if settings.test_mode:
+        return
+
     api_key = settings.safe_browsing_api_key.strip()
     if not api_key:
         raise HTTPException(
