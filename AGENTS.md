@@ -37,22 +37,24 @@ Shortit is a URL shortener for authenticated users built with **FastAPI** (Pytho
     │       ├── turnstile.py    # Cloudflare Turnstile siteverify
     │       └── safe_browsing.py# Google Safe Browsing v4 check + bounded threat cache
     └── frontend/               # React + Vite SPA (all npm commands run HERE)
-        ├── package.json        # React 19, Vite 8, Oxlint, variable fonts
+        ├── package.json        # React 19, React Router v7, Vite 8, Oxlint, variable fonts
         ├── .oxlintrc.json      # Oxlint config (react/rules-of-hooks, react/only-export-components)
         ├── vite.config.js      # Dev server proxy (/links/, /s/, /users/)
         ├── index.html
         └── src/
-            ├── main.jsx        # React StrictMode root + @fontsource-variable fonts
-            ├── App.jsx         # Pathname router (App)
+            ├── main.jsx        # React StrictMode + BrowserRouter root + @fontsource-variable fonts
+            ├── App.jsx         # Declarative React Router routes, ScrollToTop, RequireAuth
             ├── pages/
-            │   ├── ShortenerPage.jsx   # Main URL shortener page & account menu
-            │   └── AuthPage.jsx        # Login / signup page
+            │   ├── ShortenerPage.jsx   # Main URL shortener page
+            │   ├── AuthPage.jsx        # Login / signup page
+            │   ├── AnalyticsPage.jsx   # Protected analytics page
+            │   └── SettingsPage.jsx    # Protected settings page
             ├── components/
-            │   ├── Link.jsx            # SPA <Link> wrapper around <a>
+            │   ├── SiteLayout.jsx      # Persistent shell (<SiteHeader /> + <Outlet />)
+            │   ├── SiteHeader.jsx      # Top navigation & account menu (<Link>/<NavLink>)
             │   └── GoogleSignIn.jsx    # Google Identity Services sign-in button
             ├── lib/
             │   ├── auth.js             # In-memory access token, refreshSession, authenticatedFetch
-            │   ├── navigation.js       # Zero-dependency History API SPA router (navigate, subscribeNavigation)
             │   ├── turnstile.js        # Cloudflare Turnstile script loader & site key
             │   └── googleIdentity.js   # Google GSI script & client config loaders
             └── styles/
@@ -90,7 +92,7 @@ docker compose up --build
 ```
 - Optionally reads a local `.env` file in the repository root (see `.env.example`) for overrides such as `SAFE_BROWSING_API_KEY` or `GOOGLE_CLIENT_ID`.
 - Exposes frontend at `http://127.0.0.1:15173` and API at `http://127.0.0.1:18000` (override interface via `SHORTIT_BIND_ADDRESS`).
-- Compose sets `TURNSTILE_TEST_MODE="true"`, test Turnstile keys, `REFRESH_COOKIE_SECURE=false`, and dev `JWT_SECRET_KEY` / `PASSWORD_SECRET` fallbacks — never reuse those in production.
+- Compose sets `TEST_MODE="true"`, test Turnstile keys, `REFRESH_COOKIE_SECURE=false`, and dev `JWT_SECRET_KEY` / `PASSWORD_SECRET` fallbacks — never reuse those in production.
 
 ---
 
@@ -108,7 +110,7 @@ OpenAPI, `/docs`, `/redoc`, and `/openapi.json` are intentionally disabled in `s
 | `POST` | `/users/refresh` | `shortit_refresh` cookie | `30/minute` per IP | Rotates refresh token; revokes token family on reuse |
 | `POST` | `/users/logout` | Cookie optional | — | Revokes refresh token and clears cookie |
 | `GET` | `/users/me` | Bearer JWT | — | Returns `UserRead` |
-| `POST` | `/links/` | Bearer JWT + Turnstile | — | Validates URL, runs Safe Browsing & Turnstile, stores short code |
+| `POST` | `/links/` | Optional Bearer JWT (Turnstile required for guests only) | — | Validates URL, runs Safe Browsing & Turnstile (guests), stores short code |
 | `GET` | `/s/{code}` | Public | — | `302` redirect to destination and increments `clicks` |
 
 ### Checklist for Adding New API Routes or Prefixes
@@ -138,25 +140,25 @@ OpenAPI, `/docs`, `/redoc`, and `/openapi.json` are intentionally disabled in `s
 - **Link checks (`src/shortit/routers/links.py` & services):**
   - Allows only `http` / `https` schemes and rejects URLs targeting `APP_HOSTNAME` or its subdomains.
   - `check_url_safety()` (`safe_browsing.py`) calls Google Safe Browsing v4 and maintains a thread-safe, bounded (`2048` entries) in-memory cache of positive threat matches for their `cacheDuration`.
-  - `verify_turnstile_token()` (`turnstile.py`) verifies `success === True`, `action == "shorten"`, and `hostname in TURNSTILE_HOSTNAMES` in production (`TURNSTILE_TEST_MODE` bypasses action/hostname checks for local Compose only).
+  - `verify_turnstile_token()` (`turnstile.py`) verifies `success === True`, `action == "shorten"`, and `hostname in TURNSTILE_HOSTNAMES` in production (`TEST_MODE` uses `TURNSTILE_TEST_SECRET`, bypasses action/hostname checks, and skips Safe Browsing for local Compose only).
 - **Registration events (`src/shortit/core/events.py`):** `register` and `login_with_google` (for new users) publish `UserRegisteredEvent` via `ObserverDispatcher`. Observer failures are logged and swallowed so they never break user registration.
 
 ---
 
 ## 4. Frontend Architecture & Mandatory SPA Navigation Rules
 
-The frontend is a zero-router-dependency React 19 SPA.
+The frontend is a React 19 SPA using **React Router v7 (`react-router`, Declarative mode)** with `<BrowserRouter>` in `src/frontend/src/main.jsx`.
 
-### SPA Routing (`lib/navigation.js`, `components/Link.jsx`, `App.jsx`)
-- **Rule 1 — Internal links:** **ALWAYS** use `<Link to="/...">` from `src/frontend/src/components/Link.jsx` for internal application links. **NEVER** use raw `<a href="/...">` for internal pages, as full-page reloads waste memory (BFCache + re-initializing React/Turnstile/fonts).
-- **Rule 2 — Programmatic navigation:** **ALWAYS** call `navigate('/...')` from `src/frontend/src/lib/navigation.js` (supports `{ replace: true }`). **NEVER** assign `window.location.href` / `window.location.assign` for internal SPA routes.
+### SPA Routing (`App.jsx`, `components/SiteLayout.jsx`)
+- **Rule 1 — Internal links:** **ALWAYS** use `<Link to="/...">` or `<NavLink to="/...">` from `react-router` for internal application links. **NEVER** use raw `<a href="/...">` for internal pages, as full-page reloads waste memory (BFCache + re-initializing React/Turnstile/fonts).
+- **Rule 2 — Programmatic navigation:** **ALWAYS** call `navigate('/...')` from `useNavigate()` (supports `{ replace: true }`) or render `<Navigate to="/..." replace />` from `react-router`. **NEVER** assign `window.location.href` / `window.location.assign` for internal SPA routes.
 - **Rule 3 — Exceptions (do NOT use `<Link>`):**
   - Backend redirect links such as `/s/{code}` (e.g. shortened URLs)
   - External URLs (`https://...`), `mailto:`, `tel:`, or links with `download`
 - **Checklist when adding a new frontend view or route:**
   1. Create the page in `src/frontend/src/pages/` and reusable UI components in `src/frontend/src/components/`.
-  2. Add the pathname branch in `App()` inside `src/frontend/src/App.jsx` (subscribed via `subscribeNavigation(setPathname)`).
-  3. Wire all navigation to/from the new route using `<Link to="...">` and `navigate('...')`.
+  2. Add the `<Route>` inside `<Routes>` in `src/frontend/src/App.jsx` (under `<SiteLayout />` for shared `<SiteHeader />`, and under `<RequireAuth>` for protected routes).
+  3. Wire all navigation to/from the new route using `<Link to="...">` / `<NavLink to="...">` and `useNavigate()`.
   4. Ensure the frontend route path does **not** collide with backend prefixes (`/users/*`, `/links/*`, `/api/*`, `/s/*`).
   5. **Clean up side effects on unmount:** SPA transitions unmount components without reloading the page. Any `useEffect` that mounts third-party widgets (e.g., `window.turnstile.remove`), registers global listeners, or starts timers **MUST** clean them up in its return function to prevent memory leaks across navigations.
 
@@ -167,7 +169,7 @@ The frontend is a zero-router-dependency React 19 SPA.
 ### Styling, Assets & Linting
 - Styles use plain CSS custom properties in `src/frontend/src/styles/index.css` (shared tokens, light/dark `@media (prefers-color-scheme: dark)`, `.site-shell`, `.card`, `.button`, `.form-control`) and `src/frontend/src/styles/App.css` (account menu, form row, result card, auth-specific rules).
 - Fonts (`@fontsource-variable/manrope`, `@fontsource-variable/playfair-display`) are imported once in `src/frontend/src/main.jsx`.
-- **Oxlint (`.oxlintrc.json`)** enforces `react/rules-of-hooks` (`error`) and `react/only-export-components` (`warn`). Keep non-component helpers/constants in `src/frontend/src/lib/*.js` (`auth.js`, `navigation.js`, `turnstile.js`, `googleIdentity.js`) and export only React components from `.jsx` files.
+- **Oxlint (`.oxlintrc.json`)** enforces `react/rules-of-hooks` (`error`) and `react/only-export-components` (`warn`). Keep non-component helpers/constants in `src/frontend/src/lib/*.js` (`auth.js`, `turnstile.js`, `googleIdentity.js`) and export only React components from `.jsx` files.
 - Always run `npm run lint` and `npm run build` in `src/frontend/` after frontend changes.
 
 ---
@@ -188,8 +190,8 @@ See `.env.example` at the repository root for a ready-to-copy template. Variable
 | `RATE_LIMIT_STORAGE` | API (`core/config.py`, `core/composition.py`) | `redis` (`redis` or `memory`) | Selects Redis or in-memory (`memory://`) rate-limit storage |
 | `SAFE_BROWSING_API_KEY` | API (`services/safe_browsing.py`) | Empty | Google Safe Browsing API key (required for `/links/`) |
 | `TURNSTILE_SECRET` | API (`services/turnstile.py`) | Empty | Production Cloudflare Turnstile secret |
-| `TURNSTILE_TEST_MODE` | API (`services/turnstile.py`) | Disabled; Compose `"true"` | Uses `TURNSTILE_TEST_SECRET` and skips hostname/action check |
-| `TURNSTILE_TEST_SECRET` | API (`services/turnstile.py`) | Empty; Compose `1x0000000000000000000000000000000AA` | Turnstile test secret when `TURNSTILE_TEST_MODE` is enabled |
+| `TEST_MODE` | API (`services/turnstile.py`, `services/safe_browsing.py`) | Disabled; Compose `"true"` | Uses `TURNSTILE_TEST_SECRET` (skips hostname/action check) and skips Safe Browsing |
+| `TURNSTILE_TEST_SECRET` | API (`services/turnstile.py`) | Empty; Compose `1x0000000000000000000000000000000AA` | Turnstile test secret when `TEST_MODE` is enabled |
 | `TURNSTILE_HOSTNAMES` | API (`services/turnstile.py`) | Empty; systemd `winslinn.dpdns.org` | Comma-separated allowed hostnames in production |
 | `VITE_TURNSTILE_SITE_KEY` | Frontend (`lib/turnstile.js`) | `0x4AAAAAAFww43GtJVl5TVWE`; Compose `1x00000000000000000000AA` | Public Turnstile site key baked at Vite build/dev time |
 | `VITE_API_PROXY_TARGET` | Frontend (`vite.config.js`) | `http://127.0.0.1:8000`; Compose `http://api:8000` | Dev proxy target for `/links/`, `/s/`, `/users/` |
