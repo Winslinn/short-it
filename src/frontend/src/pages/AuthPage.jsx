@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import GoogleSignIn from '../components/GoogleSignIn.jsx'
-import Link from '../components/Link.jsx'
 import { refreshSession, setAccessToken } from '../lib/auth.js'
-import { navigate } from '../lib/navigation.js'
+import { getResolvedTheme, subscribeTheme } from '../lib/theme.js'
 
 function getErrorMessage(detail) {
   if (typeof detail === 'string') return detail
@@ -10,7 +10,22 @@ function getErrorMessage(detail) {
   return 'Something went wrong. Please try again.'
 }
 
+function getSafeNextPath(next) {
+  if (
+    typeof next === 'string' &&
+    next.startsWith('/') &&
+    !next.startsWith('//') &&
+    !next.startsWith('/\\')
+  ) {
+    return next
+  }
+  return '/'
+}
+
 function AuthPage({ mode }) {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const nextPath = getSafeNextPath(searchParams.get('next'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [session, setSession] = useState(null)
@@ -20,6 +35,9 @@ function AuthPage({ mode }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [alreadyRegistered, setAlreadyRegistered] = useState(false)
+  const [theme, setTheme] = useState(() => getResolvedTheme())
+
+  useEffect(() => subscribeTheme(setTheme), [])
 
   useEffect(() => {
     let active = true
@@ -64,15 +82,14 @@ function AuthPage({ mode }) {
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(getErrorMessage(data.detail))
       setAccessToken(data.access_token)
-      setSession(data)
-      setSessionMessage('signed-in')
       setPassword('')
+      navigate(nextPath, { replace: true })
     } catch (requestError) {
       setError(requestError.message)
     } finally {
       setBusy(false)
     }
-  }, [])
+  }, [navigate, nextPath])
 
   const handleGoogleReady = useCallback(() => setGoogleReady(true), [])
 
@@ -100,12 +117,7 @@ function AuthPage({ mode }) {
       }
       setAccessToken(data.access_token)
       setPassword('')
-      if (requestedMode === 'register') {
-        navigate('/')
-        return
-      }
-      setSession(data)
-      setSessionMessage('signed-in')
+      navigate(nextPath, { replace: true })
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -125,13 +137,10 @@ function AuthPage({ mode }) {
     <main className="site-shell">
       <header className="site-header" aria-label="Short it">
         <Link className="site-brand" to="/" aria-label="Short it home">
-          <picture>
-            <source
-              media="(prefers-color-scheme: dark)"
-              srcSet="/brand/short-it-horizontal-dark.svg"
-            />
-            <img src="/brand/short-it-horizontal.svg" alt="Short it" />
-          </picture>
+          <img
+            src={theme === 'dark' ? '/brand/short-it-horizontal-dark.svg' : '/brand/short-it-horizontal.svg'}
+            alt="Short it"
+          />
         </Link>
       </header>
 
@@ -166,9 +175,10 @@ function AuthPage({ mode }) {
               <strong>{session.user.email}</strong>
               <button
                 className="button button--primary button--block"
+                type="button"
                 onClick={() => navigate('/')}
               >
-                Go to homepage
+                Go to workspace
               </button>
             </div>
           ) : (

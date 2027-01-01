@@ -17,11 +17,11 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     safe_browsing_api_key: str = ""
     turnstile_secret: str = ""
-    turnstile_test_mode: bool = False
     turnstile_test_secret: str = ""
     turnstile_hostnames: str = ""
+    test_mode: bool = False
 
-    @field_validator("refresh_cookie_secure", "turnstile_test_mode", mode="before")
+    @field_validator("refresh_cookie_secure", "test_mode", mode="before")
     @classmethod
     def _parse_bool_flag(cls, value: object) -> object:
         if isinstance(value, str):

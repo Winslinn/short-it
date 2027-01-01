@@ -7,6 +7,10 @@ function publishSession(session) {
   }
 }
 
+export function publishSessionUser(user) {
+  publishSession(user ? { user } : null)
+}
+
 export function setAccessToken(token) {
   accessToken = typeof token === 'string' && token ? token : null
 }

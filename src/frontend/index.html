@@ -10,6 +10,15 @@
   <meta name="theme-color" content="#231A14" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Short it - URL shortener</title>
+  <script>
+    try {
+      var theme = localStorage.getItem('shortit:theme');
+      if (theme === 'light' || theme === 'dark') {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      }
+    } catch {}
+  </script>
 </head>
 
 <body>

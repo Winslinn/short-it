@@ -97,25 +97,48 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
 }
 
+.account-menu ul a,
 .account-menu ul button {
+  display: block;
   width: 100%;
   border: 0;
-  border-radius: 5px;
+  border-radius: calc(var(--radius) - 3px);
   background: transparent;
   color: var(--text);
   padding: 8px 10px;
   font-size: 0.88rem;
   text-align: left;
+  text-decoration: none;
+}
+
+.account-menu ul a:hover,
+.account-menu ul button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
+}
+
+.account-menu ul a.is-active,
+.account-menu ul a[aria-current="page"] {
+  background: color-mix(in srgb, var(--brand) 16%, var(--surface));
+  color: var(--brand);
+  font-weight: 700;
+}
+
+.account-menu ul a:focus-visible {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px var(--focus);
+  outline: none;
+}
+
+.account-menu .account-menu-divider {
+  margin-top: 5px;
+  border-top: 1px solid var(--border);
+  padding-top: 5px;
 }
 
 .account-menu li[role="alert"] {
   padding: 5px 9px;
   color: var(--brand);
   font-size: 0.76rem;
-}
-
-.account-menu ul button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
 }
 
 .form-row {
