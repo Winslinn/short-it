@@ -23,6 +23,9 @@ def app_and_client(tmp_path):
         refresh_cookie_secure=False,
         rate_limit_storage="memory",
         google_client_id="test-google-client-id",
+        app_hostname=None,
+        safe_browsing_api_key="",
+        test_mode=False,
     )
     app = create_app(settings)
     with TestClient(app) as client:
@@ -466,6 +469,8 @@ def test_failed_link_creation_does_not_consume_monthly_quota(tmp_path, mocker):
         refresh_cookie_secure=False,
         rate_limit_storage="memory",
         app_hostname="short.test",
+        safe_browsing_api_key="",
+        test_mode=False,
     )
     app = create_app(settings)
     with TestClient(app) as client:
@@ -539,13 +544,14 @@ def test_failed_link_creation_does_not_consume_monthly_quota(tmp_path, mocker):
         turnstile_mock.assert_not_called()
 
 
-def test_test_mode_default_and_bypass(tmp_path, mocker):
+def test_test_mode_default_and_bypass(tmp_path, mocker, monkeypatch):
     import io
     import json
     from urllib.parse import parse_qs
 
     from shortit.services.safe_browsing import check_url_safety
 
+    monkeypatch.delenv("TEST_MODE", raising=False)
     default_settings = Settings()
     assert default_settings.test_mode is False
 
