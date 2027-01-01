@@ -62,8 +62,7 @@
   font-weight: 700;
 }
 
-.site-nav a:focus-visible,
-.theme-toggle:focus-visible {
+.site-nav a:focus-visible {
   border-color: var(--brand);
   box-shadow: 0 0 0 4px var(--focus);
   outline: none;
@@ -76,21 +75,22 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius);
-  background: var(--bg);
+  background: transparent;
   color: var(--text);
   padding: 0;
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease,
-    color 160ms ease;
+  transition: color 160ms ease;
 }
 
 .theme-toggle:hover {
-  border-color: var(--brand);
-  background: var(--surface);
   color: var(--brand);
+}
+
+.theme-toggle:focus-visible {
+  color: var(--brand);
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 .theme-toggle svg {
